@@ -10,6 +10,11 @@
 @media(max-height:700px) and (max-width:600px){.day{height:clamp(38px,7.8svh,55px)}.title{font-size:19px}.stats{margin-top:3px}.stat{padding:3px 1px}.note{display:none}}
 @media(max-width:380px){.app{padding:7px 7px 6px}.day{height:clamp(40px,8.2svh,61px)}.tag{font-size:8px;padding:2px}.stats{gap:2px}.stat b{font-size:13px}.topbtn{padding:7px 6px;font-size:11px}.actions{gap:4px}}
 
+
+.month-selects{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.month-selects .field{margin:10px 0 0}
+.month-selects select{font-size:16px!important;min-height:46px}
+#memoInput{font-size:16px!important;line-height:1.4;touch-action:pan-y}
 </style></head>
 <body><main class="app">
 <header class="top"><div><div class="brand">MY WORK CALENDAR</div><div class="title">근무 달력</div></div><div class="actions"><button class="topbtn" id="patternBtn">패턴 적용</button><button class="topbtn" id="backupBtn">백업/복원</button><button class="topbtn" id="themeBtn" aria-label="다크모드">🌙</button></div></header>
@@ -22,6 +27,8 @@
 <label><input type="radio" name="pattern" value="3cycle"> 주야비 (주간 → 야간 → 비번 반복)</label>
 </div><label class="field">시작 날짜<input type="date" id="patternStart"></label><label class="field">종료 날짜<input type="date" id="patternEnd"></label><label class="field"><input type="checkbox" id="overwrite"> 이미 지정한 근무도 덮어쓰기</label><p class="help">기본 설정은 기존 근무를 보존합니다. 메모는 패턴 적용으로 삭제되지 않습니다.</p><button class="primary" id="applyPattern">선택한 패턴 적용</button></div></div>
 <div class="overlay" id="backupOverlay"><div class="sheet"><div class="sheethead"><h2>데이터 백업 / 복원</h2><button class="close" id="backupClose">×</button></div><p>근무 기록과 날짜 메모를 파일로 안전하게 보관하고, 필요할 때 다시 불러올 수 있어요.</p><div class="backup-actions"><button class="primary-action" id="exportBackup">백업 파일 저장</button><button id="importBackup">백업 파일 복원</button></div><input type="file" id="backupFile" accept=".json,application/json" hidden><p class="backup-help">복원하면 현재 근무 기록과 메모가 백업 파일의 내용으로 교체됩니다. 복원 전에 현재 데이터도 백업해 두는 것을 추천해요. 다크모드 설정은 그대로 유지됩니다.</p></div></div>
+
+<div class="overlay" id="monthOverlay"><div class="sheet"><div class="sheethead"><h2>이동할 연월 선택</h2><button class="close" id="monthClose">×</button></div><p>원하는 연도와 월을 선택하세요.</p><div class="month-selects"><label class="field">연도<select id="jumpYear"></select></label><label class="field">월<select id="jumpMonth"></select></label></div><button class="primary" id="jumpGo">이동하기</button></div></div>
 <script>
 const types=[["주간","#dceaff"],["야간","#e9e1ff"],["비번","#e0f2e5"],["휴일","#ffe4e4"],["연차","#fff0c9"]];
 let view=new Date();view=new Date(view.getFullYear(),view.getMonth(),1);
@@ -41,10 +48,24 @@ document.getElementById("themeBtn").onclick=()=>applyTheme(document.documentElem
 applyTheme(localStorage.getItem("work-calendar-theme")||"light");
 document.getElementById("todayBtn").onclick=()=>{let d=new Date();view=new Date(d.getFullYear(),d.getMonth(),1);render();load();};
 document.getElementById("sync").onclick=load;
-document.getElementById("month").onclick=()=>{let p=document.getElementById("monthPicker");if(p.showPicker){try{p.showPicker()}catch(e){p.click()}}else p.click()};
-document.getElementById("monthPicker").onchange=e=>{if(!e.target.value)return;let [y,m]=e.target.value.split("-").map(Number);view=new Date(y,m-1,1);render();load()};
-// 달력 영역 스와이프: 세로 스크롤은 그대로 두고 가로 이동에만 반응합니다.
-let swipeStart=null;const calendarCard=document.querySelector(".card");
+// 연·월 선택은 네이티브 month picker에 의존하지 않는 자체 선택창으로 제공합니다.
+const monthOverlay=document.getElementById("monthOverlay");
+const jumpYear=document.getElementById("jumpYear");
+const jumpMonth=document.getElementById("jumpMonth");
+for(let y=new Date().getFullYear()-15;y<=new Date().getFullYear()+15;y++){
+  const o=document.createElement("option");o.value=y;o.textContent=`${y}년`;jumpYear.append(o);
+}
+for(let m=1;m<=12;m++){const o=document.createElement("option");o.value=m;o.textContent=`${m}월`;jumpMonth.append(o)}
+function openMonthChooser(){jumpYear.value=view.getFullYear();jumpMonth.value=view.getMonth()+1;monthOverlay.classList.add("show")}
+document.getElementById("month").onclick=openMonthChooser;
+document.getElementById("monthClose").onclick=()=>monthOverlay.classList.remove("show");
+monthOverlay.onclick=e=>{if(e.target===monthOverlay)monthOverlay.classList.remove("show")};
+document.getElementById("jumpGo").onclick=()=>{view=new Date(Number(jumpYear.value),Number(jumpMonth.value)-1,1);monthOverlay.classList.remove("show");render();load()};
+
+// 전체 달력 카드에서 스와이프를 감지합니다. 날짜 버튼 위에서도 좌우 이동 가능하며,
+// 짧은 탭은 기존 날짜 선택 동작을 그대로 유지합니다.
+let swipeStart=null,swipeConsumedUntil=0;
+const calendarCard=document.querySelector(".card");
 function changeMonthBySwipe(direction){
   view=new Date(view.getFullYear(),view.getMonth()+direction,1);
   render();load();
@@ -56,8 +77,8 @@ function changeMonthBySwipe(direction){
 }
 calendarCard.style.touchAction="pan-y";
 calendarCard.addEventListener("touchstart",e=>{
-  if(e.touches.length!==1)return;
-  if(e.target.closest("button,input,textarea,select")){swipeStart=null;return;}
+  if(e.touches.length!==1){swipeStart=null;return}
+  if(e.target.closest("input,textarea,select")){swipeStart=null;return}
   swipeStart={x:e.touches[0].clientX,y:e.touches[0].clientY};
 },{passive:true});
 calendarCard.addEventListener("touchend",e=>{
@@ -65,8 +86,17 @@ calendarCard.addEventListener("touchend",e=>{
   const dx=e.changedTouches[0].clientX-swipeStart.x;
   const dy=e.changedTouches[0].clientY-swipeStart.y;
   swipeStart=null;
-  if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.35)changeMonthBySwipe(dx<0?1:-1);
+  if(Math.abs(dx)>42&&Math.abs(dx)>Math.abs(dy)*1.25){
+    swipeConsumedUntil=Date.now()+500;
+    changeMonthBySwipe(dx<0?1:-1);
+  }
 },{passive:true});
+calendarCard.addEventListener("touchcancel",()=>{swipeStart=null},{passive:true});
+calendarCard.addEventListener("click",e=>{
+  if(Date.now()<swipeConsumedUntil&&e.target.closest(".day")){
+    e.preventDefault();e.stopPropagation();swipeConsumedUntil=0;
+  }
+},true);
 document.getElementById("close").onclick=close;
 document.getElementById("overlay").onclick=e=>{if(e.target.id==="overlay")close()};
 document.getElementById("saveMemo").onclick=()=>{if(!selectedKey)return;let v=document.getElementById("memoInput").value.trim();if(v)memos[selectedKey]=v;else delete memos[selectedKey];save();render();close()};
